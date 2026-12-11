@@ -82,3 +82,62 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 .phone{width:46px;height:82px;border:4px solid #fff;border-radius:9px;animation:turn 1.8s ease-in-out infinite}
 @keyframes turn{0%,20%{transform:rotate(0)}65%,100%{transform:rotate(-90deg)}}
 @media (orientation:portrait){#rotate{display:flex}}
+
+/* ---------- 라커룸 ---------- */
+#locker{position:fixed;inset:0;z-index:6;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:8px;
+  padding:calc(var(--sat) + 6px) calc(var(--sar) + 10px) calc(var(--sab) + 6px) calc(var(--sal) + 10px);
+  background:linear-gradient(160deg,#1b2533,#0d131c);color:#fff}
+#locker button{border:0;border-radius:10px;background:#334052;color:#fff;font-family:inherit;font-weight:bold;font-size:13px;min-height:34px;padding:0 10px}
+#locker button.on{background:#2d6cff}
+#locker button:disabled{opacity:.5}
+#locker header{grid-column:1/-1;display:flex;align-items:center;gap:12px}
+#locker header strong{font-size:18px;color:#ffe95c}
+#lockerInfo{flex:1;font-size:13px;color:#aebbc9;text-align:right}
+#locker #bGo{background:#2f8a41;min-width:130px;min-height:38px;font-size:16px;border-radius:19px}
+#locker #bGo.ready{background:#c77d12}
+#boardWrap{display:flex;align-items:center;justify-content:center;min-height:0;min-width:0;padding:0 14px 6px}
+#board{position:relative;width:100%;height:100%;max-height:calc(100vw * .42);border:2px solid #fff9;border-radius:6px;touch-action:none;
+  background:repeating-linear-gradient(90deg,#2f8a41 0 10%,#35974a 10% 20%)}
+#board i{position:absolute;pointer-events:none;border:2px solid #fff6}
+#board .half{left:61%;top:0;bottom:0;border-width:0 0 0 2px}
+#board.red .half{left:39%}
+#board .ring{left:calc(61% - 28px);top:calc(50% - 28px);width:56px;height:56px;border-radius:50%}
+#board.red .ring{left:calc(39% - 28px)}
+#board .box{top:22%;bottom:22%;width:17%}
+#board .box.l{left:-2px}
+#board .box.r{display:none}
+#board.red .box.l{display:none}
+#board.red .box.r{display:block;right:-2px}
+.token{position:absolute;width:0;height:0;touch-action:none}
+.token b{position:absolute;left:-17px;top:-19px;width:34px;height:34px;border-radius:50%;background:#2d6cff;border:2px solid #fff;
+  display:flex;align-items:center;justify-content:center;font-size:14px}
+#board.red .token b{background:#e8413c}
+.token.GK b{background:#c99a12}
+#board.red .token.GK b{background:#8e44ad}
+.token span{position:absolute;left:-34px;width:68px;top:15px;text-align:center;font-size:11px;font-weight:bold;white-space:nowrap;text-shadow:0 1px 2px #000,0 0 3px #000;pointer-events:none}
+.token.on b{box-shadow:0 0 0 3px #ffe95c}
+#locker aside{display:flex;flex-direction:column;gap:6px;min-height:0;min-width:0}
+#lockerTabs{display:flex;gap:6px}
+#lockerTabs button{flex:1}
+#lockerBody{flex:1;min-height:0;overflow-y:auto;touch-action:pan-y;-webkit-overflow-scrolling:touch;background:#0006;border-radius:12px;padding:8px}
+.choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:6px}
+#locker .choices button{min-height:40px;font-size:15px}
+.hint{margin:8px 0 6px;font-size:12px;line-height:1.5;color:#aebbc9;word-break:keep-all}
+.option{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:10px}
+.option span{width:100%;font-size:13px;color:#aebbc9}
+.option button{flex:1}
+.cardHead{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.cardHead b{flex:none;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#2d6cff;font-size:13px}
+.cardHead strong{font-size:16px;white-space:nowrap}
+.cardHead small{flex:1;min-width:0;font-size:11px;color:#aebbc9;word-break:keep-all}
+.cardHead .ovr{font-size:22px;font-weight:bold;color:#ffe95c}
+.stats{display:grid;grid-template-columns:1fr;gap:3px}
+.stat{display:grid;grid-template-columns:64px 1fr 24px;align-items:center;gap:6px;font-size:12px;color:#9aa8b8}
+.stat.key{color:#fff;font-weight:bold}
+.stat i{height:7px;border-radius:4px;background:#ffffff1c;overflow:hidden}
+.stat u{display:block;height:100%}
+.stat u.great{background:#35e0c0}.stat u.good{background:#6ad45a}.stat u.mid{background:#e8c13c}.stat u.low{background:#c8644a}
+.stat em{font-style:normal;text-align:right}
+.bench{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px}
+#locker .bench button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:42px;border-left:4px solid #2d6cff;text-align:left}
+.bench small{font-size:10px;font-weight:normal;color:#c3cfdc}

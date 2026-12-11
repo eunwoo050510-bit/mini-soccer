@@ -30,7 +30,7 @@ const fullRect = () => g.fillRect(view.l - 1, view.t - 1, view.w + 2, view.h + 2
 
 /* ---------- 설정 (미터 단위) ---------- */
 const PW = 105, PH = 68, CY = PH/2, GOAL_HALF = 4, BAR = 2.5;
-const DT = 1/60, MATCH_SEC = 180;
+const DT = 1/60;
 const RUN = 5.2, SPRINT = 9.8;
 const WITH_BALL = 0.94;
 // 슛: 게이지 0~1에 따른 속도(m/s)와 골문 앞에서의 높이(m). SWEET_MAX를 넘기면 공이 뜬다.
@@ -65,11 +65,15 @@ const newControl = () => ({charging:false, charge:0, curveOn:false, aim:null, ar
 const IDLE = {mx:0, my:0, press:false, sprint:false, aDown:false, bDown:false, cDown:false, cUp:false,
   cHeld:false, aHeld:false, bHeld:false, restart:false, aKick:null, bKick:null, curve:false, flick:null};
 let TEAM_NAME = ['우리 팀', 'AI 팀'];
-// 4-4-2: [자기 골라인에서의 거리, 세로 위치]
-const FORMATION = [[3,34],
-  [24,10],[21,25],[21,43],[24,58],
-  [48,10],[44,26],[44,42],[48,58],
-  [65,27],[65,41]];
+// 이번 경기의 구성: 두 팀의 선수와 위치, 경기 설정. newMatch()에 새로 주지 않으면 그대로 다시 쓴다.
+let MATCH = null;
+const AI_BONUS = [-9, 0, 7], AI_FINISH = [0.5, 0.65, 0.8];
+// 능력치 70을 기준으로 얼마나 높거나 낮은지. AI 선수는 설정한 실력만큼 더하거나 뺀다.
+const sk = (p, k) => p.st[k] - 70 + (isHuman(p.team) ? 0 : AI_BONUS[MATCH.set.level]);
+// 속도 배율: 속도 능력치와, 경기가 지나며 줄어드는 체력(cond)이 함께 정한다.
+const paceF = p => (1 + sk(p, 'spd') * 0.004) * (1 - (1 - p.cond) * 0.22);
+// 달리기 게이지의 최대치. 체력이 떨어질수록 게이지도 짧아진다.
+const maxStamina = p => 0.45 + 0.55 * p.cond;
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -82,16 +86,19 @@ const norm = (x, y) => { const m = Math.hypot(x, y) || 1; return [x/m, y/m]; };
 let S;
 
 /* ---------- 경기 준비 ---------- */
-function newMatch() {
+function newMatch(setup) {
+  if (setup) MATCH = setup;
+  if (!MATCH) MATCH = {teams:[Team.mine(), Team.randomLineup()], set:Team.settings()};
   FX.reset();
   const players = [];
-  for (let t = 0; t < 2; t++) FORMATION.forEach(([fx, fy], i) => {
-    players.push({team:t, num:i+1, gk:i === 0, fx, fy, x:0, y:0, vx:0, vy:0, fxd:dirOf(t), fyd:0,
-      state:'idle', timer:0, cool:0, kickCool:0, think:rand(0, .5), walk:0, won:false,
-      stamina:1, tired:false, bx:dirOf(t), by:0, turnShock:0});
+  for (let t = 0; t < 2; t++) MATCH.teams[t].ids.forEach((id, i) => {
+    const info = Team.SQUADS[t][id], [fx, fy] = MATCH.teams[t].pos[i];
+    players.push({team:t, id, num:info.num, name:info.name, pos:info.pos, st:info.st, gk:i === 0, fx, fy, x:0, y:0, vx:0, vy:0, fxd:dirOf(t), fyd:0,
+      state:'idle', timer:0, cool:0, kickCool:0, think:rand(0, .5), walk:0, won:false, lunge:7.5, guard:0, headAnim:0,
+      stamina:1, tired:false, cond:1, bx:dirOf(t), by:0, turnShock:0});
   });
-  S = {players, ball:{x:PW/2, y:CY, z:0, vx:0, vy:0, vz:0, owner:null, last:0, target:null, shot:false, shotAge:0, held:0, control:null, ox:0, oy:0, minRun:0, knock:false, cax:0, cay:0, curveT:0, beaten:false, guess:0},
-    sel:[null, null], score:[0,0], time:0, freeze:0, restart:null, msg:'', msgT:0, over:false,
+  S = {players, ball:{x:PW/2, y:CY, z:0, vx:0, vy:0, vz:0, owner:null, last:0, target:null, shot:false, shotAge:0, held:0, control:null, ox:0, oy:0, minRun:0, knock:false, cax:0, cay:0, curveT:0, beaten:false, guess:0, headCool:0},
+    sel:[null, null], score:[0,0], time:0, half:1, endAt:MATCH.set.len, freeze:0, restart:null, msg:'', msgT:0, over:false,
     overT:0, ctl:[newControl(), newControl()], pressing:[false,false]};
   kickoff(0);
 }
@@ -103,12 +110,12 @@ function kickoff(team) {
   for (const p of S.players) {
     const d = Math.min(p.fx * 0.72, 49);
     p.x = p.team === 0 ? d : PW - d;
-    p.y = p.fy; p.vx = p.vy = 0; p.state = 'idle'; p.timer = p.cool = p.kickCool = 0;
+    p.y = p.fy; p.vx = p.vy = 0; p.state = 'idle'; p.timer = p.cool = p.kickCool = p.guard = p.headAnim = 0;
     p.fxd = dirOf(p.team); p.fyd = 0; p.bx = p.fxd; p.by = 0; p.turnShock = 0;
-    p.stamina = Math.min(1, p.stamina + 0.4); p.tired = false;
+    p.stamina = Math.min(maxStamina(p), p.stamina + 0.4); p.tired = false;
   }
-  const mine = S.players.filter(p => p.team === team);
-  const a = mine[9], b = mine[10];
+  // 가장 앞에 선 두 선수가 킥오프를 한다.
+  const [a, b] = S.players.filter(p => p.team === team && !p.gk).sort((p, q) => q.fx - p.fx || Math.abs(p.fy - CY) - Math.abs(q.fy - CY));
   a.x = PW/2 - dirOf(team) * 0.8; a.y = CY;
   b.x = PW/2 - dirOf(team) * 2; b.y = CY + 8;
   for (const p of S.players) if (p.team !== team && Math.hypot(p.x - PW/2, p.y - CY) < 9.5) p.x = PW/2 - dirOf(p.team) * 10;
@@ -165,12 +172,14 @@ function imbalance(p, dx, dy, oneTouch = false) {
   v += clamp((2.6 - near) / 1.4, 0, 1) * 0.22;                 // 상대의 압박
   if (oneTouch) v += 0.16;                                     // 원터치
   if (p.tired) v += 0.15;                                      // 지친 상태
+  v *= clamp(1 - sk(p, 'bal') * 0.012, 0.6, 1.4);              // 밸런스가 좋으면 덜 흔들린다.
+  v += (1 - p.cond) * 0.15;                                    // 체력이 떨어지면 조금 더 흔들린다.
   return clamp(isHuman(p.team) ? v : v * 0.5, 0, 1);
 }
 
 function updateBody(p) {
   // 몸은 방향 입력보다 천천히 돌아간다.
-  const k = 1 - Math.exp(-7 * DT);
+  const k = 1 - Math.exp(-7 * (1 + sk(p, 'dri') * 0.006) * DT);
   const before = Math.atan2(p.by, p.bx);
   p.bx += (p.fxd - p.bx) * k; p.by += (p.fyd - p.by) * k;
   [p.bx, p.by] = norm(p.bx || p.fxd, p.by || p.fyd);
@@ -180,13 +189,18 @@ function updateBody(p) {
   p.turnShock = Math.max(shock, p.turnShock - DT * 2.2);
 }
 
-// 체력: 빠르게 뛰면 줄고, 천천히 움직이면 찬다.
+// 체력은 두 가지다.
+//  - 달리기 게이지(stamina): 빠르게 뛰면 줄고 천천히 움직이면 다시 찬다.
+//  - 경기 체력(cond): 경기 내내 조금씩 줄어든다. 줄수록 느려지고 달리기 게이지도 짧아진다.
 function updateStamina(p) {
   if (p.gk) return;
-  const speed = Math.hypot(p.vx, p.vy);
-  if (speed > SPRINT_FROM && p.state === 'idle') p.stamina -= DT / STAMINA_DRAIN;
-  else p.stamina += DT / STAMINA_RECOVER * (speed < 2 ? 1.5 : 1);
-  p.stamina = clamp(p.stamina, 0, 1);
+  const speed = Math.hypot(p.vx, p.vy), fast = speed > SPRINT_FROM * paceF(p) && p.state === 'idle';
+  const wear = (fast ? 0.0042 : speed > 3 ? 0.0019 : 0.0007) * (180 / MATCH.set.len) * clamp(1 - sk(p, 'sta') * 0.014, 0.55, 1.5);
+  p.cond = Math.max(0.4, p.cond - wear * DT);
+  const staF = 1 + sk(p, 'sta') * 0.008;
+  if (fast) p.stamina -= DT / (STAMINA_DRAIN * staF);
+  else p.stamina += DT / STAMINA_RECOVER * staF * (speed < 2 ? 1.5 : 1);
+  p.stamina = clamp(p.stamina, 0, maxStamina(p));
   if (p.stamina <= 0) p.tired = true;
   else if (p.tired && p.stamina >= TIRED_UNTIL) p.tired = false;
 }
@@ -236,7 +250,8 @@ function pass(p, ax, ay, lob, err = 0, through = false, power = null, oneTouch =
   }
   // 자세가 불안정하면 방향과 세기가 흔들린다.
   const wobble = imbalance(p, ux, uy, oneTouch);
-  const angle = rand(-1, 1) * wobble * wobble * 0.55 + rand(-1, 1) * wobble * 0.2;
+  const rough = Math.max(0, 12 - sk(p, 'pas')) * 0.0022;       // 패스 능력이 낮으면 살짝 빗나간다.
+  const angle = rand(-1, 1) * wobble * wobble * 0.55 + rand(-1, 1) * (wobble * 0.2 + rough);
   [ux, uy] = [ux * Math.cos(angle) - uy * Math.sin(angle), ux * Math.sin(angle) + uy * Math.cos(angle)];
   power = clamp(power * (1 + rand(-0.22, 0.22) * wobble), 0.05, 1);
   release(p);
@@ -249,11 +264,12 @@ function pass(p, ax, ay, lob, err = 0, through = false, power = null, oneTouch =
     const T = 0.72 + aimDist / 43;
     b.vx = ux * aimDist / T * 0.97; b.vy = uy * aimDist / T * 0.97; b.vz = 9.8 * T / 2; b.z = 0.15;
   } else {
-    const v = passSpeed(power);
+    const v = passSpeed(power) * (1 + sk(p, 'pas') * 0.0015);
     b.vx = ux * v; b.vy = uy * v; b.vz = 0;
     aimDist = Math.min(d, v / 0.8 - 3);                    // 약하게 차면 공이 그만큼 짧게 간다.
   }
   b.target = q; b.targetT = 0; b.shot = false; b.through = through;
+  p.guard = 0;
   b.ox = b.x; b.oy = b.y; b.minRun = through ? Math.max(0, aimDist - 3) : 0;
   if (wobble > 0.5 && isHuman(p.team)) say('자세 불안정!', 0.8);
   if (S.sel[p.team] === p || p.gk) S.sel[p.team] = q;
@@ -289,11 +305,12 @@ function shoot(p, power, aimInput, err, curve = false, oneTouch = false) {
   const aim = target.onGoal ? clamp((target.y - CY) / (GOAL_HALF - 0.9), -1, 1) : 0;
   const wobble = imbalance(p, target.x - b.x, target.y - b.y, oneTouch);
   const perfect = target.onGoal && power >= PERFECT_MIN && power <= SWEET_MAX && Math.abs(aim) > 0.55 && wobble < 0.35;
-  const spread = rand(-err, err) * (perfect ? 0.45 : 0.75) + rand(-1, 1) * wobble * wobble * 5.5;
+  const finish = clamp(1 - sk(p, 'fin') * 0.014, 0.6, 1.5);   // 골결정력이 높으면 덜 빗나간다.
+  const spread = rand(-err, err) * (perfect ? 0.45 : 0.75) * finish + rand(-1, 1) * wobble * wobble * 5.5;
   const tx = target.x, ty = target.y + spread;
   const dx = tx - b.x, dy = ty - b.y, d = Math.hypot(dx, dy) || 1;
   const [ux, uy] = norm(dx, dy);
-  const v = shotSpeed(power) * (curve ? 0.88 : 1) * (1 - wobble * 0.18);
+  const v = shotSpeed(power) * (curve ? 0.88 : 1) * (1 - wobble * 0.18) * (1 + sk(p, 'sho') * 0.004) * (1 - (1 - p.cond) * 0.1);
   // 골라인에 닿을 때 원하는 높이가 되도록 띄우는 힘을 계산한다.
   const T = d / v;
   const h = Math.max(0.1, shotHeight(power) + rand(-0.12, 0.12) * err + rand(-0.6, 1.3) * wobble * wobble * 2);
@@ -311,12 +328,18 @@ function shoot(p, power, aimInput, err, curve = false, oneTouch = false) {
     b.cax = -nx * acc; b.cay = -ny * acc; b.curveT = T * 1.15;
   }
   b.target = null; b.shot = true; b.shotAge = 0; b.control = null; b.minRun = 0; b.bent = curve;
-  b.beaten = target.onGoal && Math.random() < beatChance(power, aim, d, curve, wobble) * (isHuman(p.team) ? 1 : 0.65);   // AI 슛은 조금 약하게
+  b.beaten = target.onGoal && Math.random() < beatChance(power, aim, d, curve, wobble) * shotQuality(p, 'fin');
   b.guess = rand(-0.2, 0.2);
   const [lx, ly] = norm(b.vx, b.vy);
   FX.kick(p.x + p.fxd * 0.8, p.y + p.fyd * 0.8, lx, ly, power, perfect, curve);
   p.bx = p.fxd; p.by = p.fyd;
   if (wobble > 0.5 && isHuman(p.team)) say('자세 불안정!', 0.8);
+}
+
+// 슈팅 선수의 능력과 상대 골키퍼의 선방 능력으로 골키퍼를 뚫을 확률을 조절한다.
+function shotQuality(p, stat) {
+  const keeper = S.players.find(q => q.team !== p.team && q.gk);
+  return (1 + sk(p, stat) * 0.007) * clamp(1 - (keeper.st.gk - 80) * 0.01, 0.7, 1.2) * (isHuman(p.team) ? 1 : AI_FINISH[MATCH.set.level]);
 }
 
 // 치고 달리기: 공을 앞으로 길게 치고 전력으로 쫓아간다.
@@ -339,11 +362,17 @@ function knockOn(p, dx, dy) {
 }
 
 /* ---------- 수비 ---------- */
+// 스탠딩 태클: 가까운 공으로 발을 뻗어 빼앗는다. 빗나가도 금방 일어난다.
+// 슬라이딩: 더 멀리 닿지만 빗나가면 한참 못 움직인다.
+const STAND_TIME = 0.26;
 function standTackle(p, ax, ay) {
   if (busy(p) || p.cool > 0) return;
-  if (!ax && !ay) [ax, ay] = norm(S.ball.x - p.x, S.ball.y - p.y);
+  const b = S.ball, v = b.owner || b;
+  const tx = b.x + v.vx * 0.12, ty = b.y + v.vy * 0.12, d = Math.hypot(tx - p.x, ty - p.y);
+  if (d < 4.2 || (!ax && !ay)) [ax, ay] = norm(tx - p.x, ty - p.y);    // 가까우면 알아서 공 쪽으로
   [p.fxd, p.fyd] = norm(ax, ay);
-  p.state = 'tackle'; p.timer = 0.24; p.cool = 0.65; p.won = false;
+  p.lunge = clamp((Math.min(d, 4.2) - 0.7) / STAND_TIME, 3.5, 11);
+  p.state = 'tackle'; p.timer = STAND_TIME; p.cool = 0.55; p.won = false;
 }
 
 function slideTackle(p, ax, ay) {
@@ -356,21 +385,33 @@ function slideTackle(p, ax, ay) {
 // 태클 중인 선수가 공에 닿았는지 확인한다.
 function checkTackle(p) {
   const b = S.ball, o = b.owner;
-  if (p.won || b.z > 1 || (S.restart) || (o && (o.team === p.team || o.gk))) return;
+  if (p.won || b.z > 1 || (S.restart) || (o && (o.team === p.team || o.gk || o.guard > 0))) return;
   const slide = p.state === 'slide';
   const fx = p.x + p.fxd * 0.8, fy = p.y + p.fyd * 0.8;
-  if (Math.hypot(b.x - fx, b.y - fy) > (slide ? 1.35 : 1.25)) return;
+  const reach = (slide ? 1.35 : 1.55) + clamp(sk(p, 'tac') * 0.008, -0.2, 0.25);
+  if (Math.hypot(b.x - fx, b.y - fy) > reach) return;
   p.won = true;                                         // 한 번의 태클에 한 번만 판정
   const ai = !isHuman(p.team) || S.sel[p.team] !== p;
-  const chance = o ? (slide ? 0.82 : 0.68) - (ai ? 0.18 : 0) : 1;
+  let chance = 1;
+  if (o) {
+    chance = (slide ? 0.8 : 0.84) - (ai ? 0.18 : 0)
+      + sk(p, 'tac') * 0.005 - sk(o, 'dri') * 0.004 + (sk(p, 'str') - sk(o, 'str')) * 0.003;
+    if (!slide && (p.x - o.x) * o.fxd + (p.y - o.y) * o.fyd < -0.3) chance -= 0.2;   // 뒤에서는 어렵다.
+    chance = clamp(chance, 0.12, 0.93);
+  }
   if (Math.random() > chance) return;
-  if (o) { o.kickCool = 0.8; o.state = 'stumble'; o.timer = slide ? 0.8 : 0.4; }
+  if (o) { o.kickCool = slide ? 0.8 : 1.0; o.state = 'stumble'; o.timer = slide ? 0.8 : 0.55; }
   b.last = p.team; b.target = null; b.shot = false; b.control = p.team; b.minRun = 0;
   if (slide) {
     // 공이 멀리 흘러가지 않게 해서 바로 다시 잡을 수 있게 한다.
     b.owner = null; b.vx = p.fxd * 5 + rand(-1.5, 1.5); b.vy = p.fyd * 5 + rand(-1.5, 1.5); b.vz = 0.8; p.kickCool = 0.2;
     S.sel[p.team] = p;
-  } else gain(p);
+  } else {
+    // 공을 바로 빼앗아 가진다. 잠깐은 다시 뺏기지 않는다.
+    gain(p); p.guard = 0.8; p.kickCool = 0; p.cool = 0.2;
+    FX.thud(b.x, b.y, 0.3);
+    if (o && !ai) say('태클 성공!', 0.8);
+  }
 }
 
 // 공격 버튼(패스/스루/슛)을 쓸 수 있는 상태인지 판단한다.
@@ -424,27 +465,39 @@ function kickAction(p, act, ax, ay, oneTouch = false) {
   pass(p, ax, ay, act.lob, 0, act.type === 'through', act.power, oneTouch);
 }
 
+// 바꿀 선수를 고르는 순서. 공이 갈 곳에 가깝고, 공과 우리 골문 사이에 있는 선수가 먼저다.
+// 조이스틱이 공이 아닌 쪽을 분명히 가리킬 때만 그 방향을 더 우선한다.
+// (상대를 쫓느라 공 쪽으로 밀고 있는 것은 방향 지정으로 보지 않는다. 그래서 뒤로 꺾지 않아도 뒤의 수비수가 잡힌다.)
+function switchOrder(team, ax, ay) {
+  const b = S.ball, cur = S.sel[team], dir = dirOf(team);
+  const bv = b.owner || b, at = {x:b.x + bv.vx * 0.5, y:b.y + bv.vy * 0.5};
+  let hint = null;
+  if (cur && Math.hypot(ax, ay) > 0.3) {
+    const [ux, uy] = norm(ax, ay), [tx, ty] = norm(b.x - cur.x, b.y - cur.y);
+    if (ux * tx + uy * ty < 0.5) hint = [ux, uy];
+  }
+  const score = q => {
+    let v = dist(q, at) + ((at.x - q.x) * dir >= -1 ? 0 : 9);
+    if (hint) {
+      const align = ((q.x - cur.x) * hint[0] + (q.y - cur.y) * hint[1]) / (dist(cur, q) || 1);
+      v += align > 0.25 ? -align * 14 : 12;
+    }
+    return v + (busy(q) ? 6 : 0);
+  };
+  return S.players.filter(q => q.team === team && q !== cur && !q.gk).map(q => [score(q), q]).sort((m, n) => m[0] - n[0]).map(v => v[1]);
+}
+// 다음에 바뀔 선수(1초 안에 거친 선수는 건너뛴다)
+function nextSwitch(team, ax, ay) {
+  const c = S.ctl[team], order = switchOrder(team, ax, ay);
+  return (c.switchT > 0 ? order.find(q => !c.switchSeen.has(q)) : null) || order[0];
+}
 function switchPlayer(team, ax = 0, ay = 0) {
   const cur = S.sel[team], c = S.ctl[team];
-  // 조이스틱을 밀고 있으면, 지금 선수에서 그 방향(좌우 65도 안)에 있는 선수를 고른다.
-  if (cur && Math.hypot(ax, ay) > 0.3) {
-    const [ux, uy] = norm(ax, ay);
-    let best = null, bs = 1e9;
-    for (const q of S.players) {
-      if (q.team !== team || q === cur || q.gk) continue;
-      const d = dist(cur, q);
-      const align = ((q.x - cur.x) * ux + (q.y - cur.y) * uy) / (d || 1);
-      if (align < 0.42) continue;
-      const sc = d * (1 + (1 - align) * 3);        // 방향이 정확할수록, 가까울수록 먼저
-      if (sc < bs) { bs = sc; best = q; }
-    }
-    if (best) { S.sel[team] = best; c.switchT = 0; return; }
-  }
-  // 방향 입력이 없거나 그쪽에 선수가 없으면 공에서 가까운 순서로 바꾼다.
   if (c.switchT <= 0) c.switchSeen.clear();
+  const next = nextSwitch(team, ax, ay);
+  if (!next) return;
+  if (c.switchSeen.has(next)) c.switchSeen.clear();
   if (cur) c.switchSeen.add(cur);
-  let next = nearest(team, S.ball, p => !p.gk && !c.switchSeen.has(p));
-  if (!next) { c.switchSeen.clear(); next = nearest(team, S.ball, p => !p.gk && p !== cur); }
   S.sel[team] = next;
   c.switchT = 1;
 }
@@ -453,6 +506,7 @@ function switchPlayer(team, ax = 0, ay = 0) {
 function steer(p, dx, dy, speed) {
   // 지친 선수는 느려진다. (패스를 받으러 갈 때는 예외)
   if (p.tired && !p.gk && S.ball.target !== p) speed = Math.min(speed, TIRED_SPEED);
+  if (!p.gk) speed *= paceF(p);
   const k = 1 - Math.exp(-11 * DT);
   p.vx += (dx * speed - p.vx) * k;
   p.vy += (dy * speed - p.vy) * k;
@@ -489,6 +543,12 @@ function aiOnBall(p) {
     p.think = rand(0.2, 0.45);
     if (toGoal < 22 && Math.abs(p.y - CY) < 17 && (toGoal < 17 || Math.random() < 0.4)) {
       return shoot(p, Math.random() < 0.55 ? rand(PERFECT_MIN, SWEET_MAX) : rand(0.56, 0.86), (Math.random() < 0.5 ? -1 : 1) * rand(0.7, 1), 0.8, Math.random() < 0.2);
+    }
+    // 측면 깊숙한 곳에서는 문전으로 띄워 올린다.
+    if ((gx - p.x) * dir < 26 && Math.abs(p.y - CY) > 15 && Math.random() < 0.4
+        && S.players.some(q => q.team === p.team && !q.gk && q !== p && Math.abs(gx - q.x) < 20 && Math.abs(q.y - CY) < 14)) {
+      const [ux, uy] = norm(gx - dir * 10 - p.x, CY - p.y);
+      return pass(p, ux, uy, true, 1.5);
     }
     if ((fd < 3.2 && Math.random() < 0.6) || Math.random() < 0.08) {
       const [ux, uy] = norm(dir, rand(-0.8, 0.8));
@@ -531,7 +591,7 @@ function aiMove(p, role) {
     const fast = p === role.presser || S.pressing[t] || dist(p, b) < 12;
     const pt = intercept(p);
     goTo(p, pt.x + (p === role.chaser ? 0 : -dir * 1.2), pt.y, (fast ? 8.1 : 5.4) * slow);
-    if (o && o.team !== t && !o.gk && !S.restart && p.cool <= 0 && dist(p, o) < 1.7 && Math.random() < (isHuman(t) ? 0.012 : 0.022)) standTackle(p, 0, 0);
+    if (o && o.team !== t && !o.gk && !S.restart && p.cool <= 0 && dist(p, o) < 1.7 && Math.random() < (isHuman(t) ? 0.009 : 0.016)) standTackle(p, 0, 0);
     return;
   }
   if (!o && b.target === p) return runToPass(p, SPRINT * 0.9 * slow);
@@ -539,8 +599,17 @@ function aiMove(p, role) {
   let d = (t === 0 ? p.fx : p.fx) + (dir === 1 ? b.x - PW/2 : PW/2 - b.x) * 0.55 + (mine ? 9 : -5);
   const line = p.fx < 30 ? [8, 66] : p.fx < 55 ? [16, 84] : [32, 94];
   d = clamp(d, line[0], line[1]);
-  const tx = t === 0 ? d : PW - d;
-  const ty = clamp(p.fy + (b.y - CY) * (mine ? 0.18 : 0.4), 3, PH - 3);
+  let tx = t === 0 ? d : PW - d;
+  let ty = clamp(p.fy + (b.y - CY) * (mine ? 0.18 : 0.4), 3, PH - 3);
+  if (!mine && p.fx < 55) {
+    // 대인수비: 맡은 자리 근처의 상대를 골문 쪽에서 따라붙는다. 능력이 좋을수록 바짝 붙는다.
+    let mark = null, md = 13;
+    for (const q of S.players) if (q.team !== t && !q.gk && q !== o) { const m = Math.hypot(q.x - tx, q.y - ty); if (m < md) { md = m; mark = q; } }
+    if (mark) {
+      const w = clamp(0.35 + sk(p, 'mar') * 0.012, 0.08, 0.8);
+      tx += (mark.x - dir * 1.6 - tx) * w; ty += (mark.y - ty) * w;
+    }
+  }
   goTo(p, tx, ty, (dist(p, {x:tx, y:ty}) > 9 ? 7.2 : 4.4) * slow);
 }
 
@@ -561,6 +630,7 @@ function controlHuman(p, cmd) {
   const c = S.ctl[p.team];                       // 이 팀의 조작 상태
   const b = S.ball, own = b.owner === p;
   const ax = cmd.mx, ay = cmd.my, moving = Math.hypot(ax, ay) > 0.15;
+  c.dir = moving ? [ax, ay] : null;
   const fx = moving ? ax : p.fxd, fy = moving ? ay : p.fyd;
   const incoming = !b.owner && b.target === p;            // 나에게 패스가 오는 중
   const attacking = hasAttack(p.team);
@@ -629,7 +699,7 @@ function controlHuman(p, cmd) {
   // 조이스틱 방향은 받은 뒤의 진행 방향과 다음 패스 방향이 된다.
   if (incoming) return runToPass(p, b.knock ? SPRINT * 1.04 : b.through || cmd.sprint ? SPRINT : SPRINT * 0.88);
   // 슛을 모으는 동안은 느리게 움직여서, 방향키로 골문 구석을 조준할 수 있다.
-  const pace = ((cmd.sprint || cmd.press) && !p.tired ? SPRINT : p.tired ? TIRED_SPEED : RUN) * (own ? WITH_BALL : 1);
+  const pace = ((cmd.sprint || cmd.press) && !p.tired ? SPRINT : p.tired ? TIRED_SPEED : RUN) * (own ? WITH_BALL + sk(p, 'dri') * 0.0016 : 1);
   if (moving) steer(p, ax, ay, c.charging ? 1.2 : pace);
   else if (attacking && !b.owner) runToPass(p, SPRINT * 0.9);      // 흘러나온 공은 알아서 잡으러 간다.
   else if (cmd.press && !attacking) { const pt = intercept(p); goTo(p, pt.x, pt.y, p.tired ? TIRED_SPEED : SPRINT * 0.96); }
@@ -641,7 +711,9 @@ function movePlayer(p) {
   if (p.kickCool > 0) p.kickCool -= DT;
   if (p.kickAnim > 0) p.kickAnim -= DT;
   if (p.diveVis > 0) p.diveVis -= DT;
-  if (p.state === 'tackle') { p.vx = p.fxd * 7.5; p.vy = p.fyd * 7.5; checkTackle(p); }
+  if (p.guard > 0) p.guard -= DT;
+  if (p.headAnim > 0) p.headAnim -= DT;
+  if (p.state === 'tackle') { p.vx = p.fxd * p.lunge; p.vy = p.fyd * p.lunge; checkTackle(p); }
   else if (p.state === 'slide') {
     const k = clamp(p.timer / 0.48, 0, 1);
     p.vx = p.fxd * (5 + 8 * k); p.vy = p.fyd * (5 + 8 * k); checkTackle(p);
@@ -650,7 +722,7 @@ function movePlayer(p) {
     p.timer -= DT;
     if (p.timer <= 0) {
       if (p.state === 'slide') { p.state = 'down'; p.timer = p.won ? 0.18 : 0.55; }
-      else if (p.state === 'tackle' && !p.won) { p.state = 'stumble'; p.timer = 0.18; }
+      else if (p.state === 'tackle' && !p.won) { p.state = 'stumble'; p.timer = 0.14; }
       else p.state = 'idle';
     }
   }
@@ -666,8 +738,9 @@ function separate() {
   for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) {
     const a = ps[i], b = ps[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
     if (d > 0.001 && d < 1.1) {
-      const m = (1.1 - d) / 2 / d;
-      a.x -= dx * m; a.y -= dy * m; b.x += dx * m; b.y += dy * m;
+      const m = (1.1 - d) / d;
+      const wa = clamp(0.5 - (a.st.str - b.st.str) * 0.008, 0.15, 0.85);   // a가 밀리는 비율
+      a.x -= dx * m * wa; a.y -= dy * m * wa; b.x += dx * m * (1 - wa); b.y += dy * m * (1 - wa);
     }
   }
 }
@@ -714,6 +787,7 @@ function moveBall() {
 
 function touchBall() {
   const b = S.ball;
+  if (tryHeader()) return;
   const speed = Math.hypot(b.vx, b.vy);
   const order = S.players.slice().sort((p, q) => dist(p, b) - dist(q, b));
   for (const p of order) {
@@ -722,7 +796,7 @@ function touchBall() {
     if (p.kickCool > 0) continue;
     const inBox = Math.abs(p.x - ownX(p.team)) < 16.5 && Math.abs(p.y - CY) < 20;
     if (p.gk && inBox) {
-      const reach = !b.shot ? (speed > 12 ? 1.6 : 1.4) : b.beaten ? GK.beaten.reach : speed > 12 ? GK.save.reach : 1.4;
+      const reach = (!b.shot ? (speed > 12 ? 1.6 : 1.4) : b.beaten ? GK.beaten.reach : speed > 12 ? GK.save.reach : 1.4) * (1 + (p.st.gk - 80) * 0.006);
       if (d > reach || b.z > 2.55) continue;
       const catchP = speed < 20 ? 1 : clamp(1.45 - speed / 38, 0.3, 0.9);
       const caught = Math.random() < catchP;
@@ -745,6 +819,75 @@ function touchBall() {
     }
     return gain(p);
   }
+}
+
+/* ---------- 헤딩 ---------- */
+// 머리 높이로 날아온 공은 두 팀이 다투거나, 골문 근처이거나, 미리 버튼을 누른 선수가 있으면 머리로 처리한다.
+// 그렇지 않으면 내려오기를 기다려 발로 받는다.
+function headerAction(p) {
+  const c = S.ctl[p.team];
+  if (c.queued && c.queued.player === p) return c.queued.act;
+  if (c.charging && S.sel[p.team] === p) return {type:'shot', power:c.charge, aim:c.aim};
+  return null;
+}
+function tryHeader() {
+  const b = S.ball;
+  if (b.owner || b.shot || S.restart || b.headCool > 0 || b.z < 1.25 || b.z > 2.75 || b.vz > 2) return false;
+  const near = S.players.filter(p => !p.gk && !busy(p) && p.kickCool <= 0 && dist(p, b) < 1.6);
+  if (!near.length) return false;
+  const inBox = p => Math.min(p.x, PW - p.x) < 18 && Math.abs(p.y - CY) < 20;
+  const contest = near.some(p => p.team !== near[0].team);
+  if (!contest && !near.some(p => headerAction(p) || inBox(p))) return false;
+  // 헤딩 능력과 몸싸움이 좋은 선수가 이길 가능성이 높다.
+  let win = null, best = -1e9;
+  for (const p of near) {
+    const v = p.st.hea + p.st.str * 0.5 + rand(0, 40) + (b.target === p ? 8 : 0) - dist(p, b) * 10;
+    if (v > best) { best = v; win = p; }
+  }
+  for (const p of near) if (p !== win) p.kickCool = 0.55;
+  header(win, headerAction(win));
+  return true;
+}
+function header(p, act) {
+  const b = S.ball, dir = dirOf(p.team), gx = goalX(p.team);
+  const toGoal = Math.hypot(gx - p.x, CY - p.y);
+  const c = S.ctl[p.team];
+  c.queued = null; c.charging = false; c.passing = null; c.armed.a = c.armed.b = false;
+  b.last = p.team; b.control = p.team; b.target = null; b.minRun = 0; b.knock = false;
+  b.cax = b.cay = b.curveT = 0; b.headCool = 0.35;
+  p.kickCool = 0.5; p.headAnim = 0.35;
+  const wantShot = act ? act.type === 'shot' && toGoal < 32 : toGoal < 17;
+  let ux, uy, v;
+  if (wantShot) {
+    const aim = act && act.aim ? act.aim : (Math.random() < 0.5 ? -1 : 1) * rand(0.4, 1);
+    const target = shotTarget(p, aim);
+    const ty = target.y + rand(-1, 1) * clamp(1.4 - sk(p, 'hea') * 0.035, 0.4, 2.6);
+    const d = Math.hypot(target.x - b.x, ty - b.y) || 1;
+    [ux, uy] = norm(target.x - b.x, ty - b.y);
+    v = 17 + sk(p, 'hea') * 0.12 + sk(p, 'str') * 0.03 + (act ? act.power * 4 : 2);
+    const T = d / v, h = Math.max(0.1, rand(0.2, 1.9) + Math.max(0, -sk(p, 'hea')) * rand(0, 0.04));
+    b.vz = clamp((h - b.z + 4.9 * T * T) / T, -4, 9);
+    const where = target.onGoal ? clamp((ty - CY) / (GOAL_HALF - 0.9), -1, 1) : 0;
+    b.shot = true; b.shotAge = 0; b.control = null; b.bent = false;
+    b.beaten = target.onGoal && Math.random() < beatChance(0.74, where, d, false, 0) * shotQuality(p, 'hea') * 0.85;
+    b.guess = rand(-0.2, 0.2);
+    say('헤딩 슛!', 0.9);
+  } else if (!act && Math.abs(p.x - ownX(p.team)) < 30) {      // 우리 골문 앞에서는 멀리 걷어낸다.
+    [ux, uy] = norm(dir, (p.y < CY ? -1 : 1) * rand(0.2, 0.9));
+    v = 15 + sk(p, 'hea') * 0.12; b.vz = rand(4, 6);
+  } else {                                                    // 동료에게 떨궈 준다.
+    const [ax, ay] = c.dir && isHuman(p.team) ? norm(...c.dir) : [dir, 0];
+    const q = pickTarget(p, ax, ay, 11, !!act && act.type === 'through');
+    const d = q ? dist(p, q) : 12;
+    [ux, uy] = q ? norm(q.x + q.vx * 0.4 - b.x, q.y + q.vy * 0.4 - b.y) : [ax, ay];
+    v = clamp(d * 1.15, 8, 18); b.vz = 2;
+    const err = rand(-1, 1) * clamp(0.12 - sk(p, 'hea') * 0.004, 0.02, 0.3);
+    [ux, uy] = [ux * Math.cos(err) - uy * Math.sin(err), ux * Math.sin(err) + uy * Math.cos(err)];
+    if (q) { b.target = q; b.targetT = 0; b.through = false; b.ox = b.x; b.oy = b.y; if (S.sel[p.team] === p) S.sel[p.team] = q; }
+  }
+  b.vx = ux * v; b.vy = uy * v;
+  p.fxd = ux; p.fyd = uy; p.bx = ux; p.by = uy;
+  FX.thud(b.x, b.y, b.z + 0.3);
 }
 
 function checkOut() {
@@ -778,7 +921,7 @@ function checkOut() {
     const y = b.y < CY ? 0.4 : PH - 0.4, x = line + (line === 0 ? 0.4 : -0.4);
     const taker = nearest(other, {x, y}, p => !p.gk);
     // 크로스를 받을 선수들을 골문 앞으로 보낸다.
-    S.players.filter(p => !p.gk && p !== taker && p.fx > 40).forEach((p, i) => {
+    S.players.filter(p => !p.gk && p !== taker && (p.fx > 40 || p.st.hea >= 82)).forEach((p, i) => {
       p.x = line + dirOf(defender) * rand(6, 16); p.y = CY + ((i % 5) - 2) * 4;
     });
     setRestart(taker, x, y, '코너킥');
@@ -786,10 +929,42 @@ function checkOut() {
 }
 
 // cmd는 이 기기(팀 0), remote는 친구(팀 1)의 명령이다.
+// 전반이 끝나면 숨을 돌리고, 비긴 채로 끝나면 설정에 따라 연장전을 한다.
+function checkClock() {
+  const len = MATCH.set.len;
+  if (S.half === 1 && S.time >= len / 2) {
+    S.half = 2; S.time = len / 2;
+    for (const p of S.players) p.cond = Math.min(1, p.cond + 0.08);
+    breakFor('전반 종료', 1);
+    return true;
+  }
+  if (S.time < S.endAt) return false;
+  if (S.half === 2 && MATCH.set.extra !== 'none' && S.score[0] === S.score[1]) {
+    S.half = 3; S.time = len; S.endAt = MATCH.set.extra === 'golden' ? 1e9 : len * 4 / 3;
+    breakFor(MATCH.set.extra === 'golden' ? '연장전 · 골든골' : '연장전', 0);
+    return true;
+  }
+  S.over = true;
+  return true;
+}
+function breakFor(label, team) {
+  const b = S.ball;
+  b.owner = null; b.target = null; b.shot = false; b.vx = b.vy = b.vz = 0; b.cax = b.cay = b.curveT = 0;
+  for (const p of S.players) { p.vx = p.vy = 0; p.state = 'idle'; p.timer = 0; }
+  for (const c of S.ctl) { c.charging = false; c.passing = null; c.queued = null; }
+  S.freeze = 2.4; S.restart = {kick:team};
+  FX.whistle();
+  say(label, 2.4);
+}
+
+// 경기가 끝난 뒤 버튼을 누르면 부르는 일. app.js가 대기실로 가도록 바꾼다.
+let onMatchExit = () => newMatch();
 function update(cmd, remote) {
   const cmds = [cmd, remote || IDLE];
   if (S.over) S.overT += DT;
-  if (cmd.restart || (S.over && S.overT > 1.5 && (cmd.aDown || cmd.bDown || cmd.cDown))) { newMatch(); return; }
+  if (cmd.restart) { newMatch(); return; }
+  if (S.over && S.overT > 1.5 && (cmd.aDown || cmd.bDown || cmd.cDown)) { onMatchExit(); return; }
+  if (S.ball.headCool > 0) S.ball.headCool -= DT;
   if (S.msgT > 0) S.msgT -= DT;
   if (S.over) return;
   for (const c of S.ctl) {
@@ -808,7 +983,10 @@ function update(cmd, remote) {
     n.y = clamp(n.y, CY - GOAL_HALF + 0.3, CY + GOAL_HALF - 0.3);
     n.vz -= 9.8 * DT; n.z = Math.max(0, n.z + n.vz * DT);
     if (n.z === 0) { n.vz = 0; n.vx *= 0.9; n.vy *= 0.9; }
-    if (S.freeze <= 0) kickoff(S.restart.kick);
+    if (S.freeze <= 0) {
+      if (S.half === 3 && MATCH.set.extra === 'golden' && S.score[0] !== S.score[1]) S.over = true;
+      else kickoff(S.restart.kick);
+    }
     return;
   }
   const b = S.ball;
@@ -823,7 +1001,7 @@ function update(cmd, remote) {
     }
   } else {
     S.time += DT;
-    if (S.time >= MATCH_SEC) { S.over = true; return; }
+    if (checkClock()) return;
   }
 
   for (const side of [0, 1]) {
@@ -925,6 +1103,7 @@ function drawPlayer(p) {
   }
   g.save();
   g.translate(x, y); g.scale(s, s);
+  if (p.headAnim > 0) g.translate(0, -Math.sin((0.35 - p.headAnim) / 0.35 * Math.PI) * 11);     // 헤딩 점프
   const keeperDive = p.gk && p.diveVis > 0 && p.state === 'idle';
   const ctl = S.ctl[p.team], winding = ctl.charging && S.sel[p.team] === p, kicking = p.kickAnim > 0;
   if (keeperDive) {
@@ -958,10 +1137,14 @@ function drawPlayer(p) {
     g.fillStyle = kit; g.fillRect(-5 + lean * 0.3, -19, 10, 12);
     g.fillStyle = '#f0c29a'; g.beginPath(); g.arc(lean * 0.6, -23, 4.3, 0, 7); g.fill();
     g.fillStyle = '#3a2a20'; g.beginPath(); g.arc(lean * 0.6, -24, 4.4, Math.PI, 0); g.fill();
-    g.fillStyle = '#fff'; g.font = 'bold 7px sans-serif'; g.textAlign = 'center';
-    if (p.team === 0 || !p.gk) g.fillText(p.num, lean * 0.3, -10.5);
+  }
+  if (!keeperDive && !winding && !kicking && p.state !== 'slide' && p.state !== 'down' && p.state !== 'dive') {
+    g.fillStyle = p.gk && p.team === 0 ? '#222' : '#fff'; g.font = 'bold 8.5px sans-serif'; g.textAlign = 'center';
+    g.fillText(p.num, 0, -10);
   }
   g.restore();
+  // 조작 중인 선수와 공 가진 선수의 번호와 이름
+  if (sel || S.ball.owner === p) text(`${p.num} ${p.name}`, x, y + 17 * s, 10.5, sel ? '#ffee33' : '#fff');
   if (sel) {
     g.fillStyle = S.pressing[ME] ? '#ff8a1f' : '#ffee33';
     g.beginPath(); g.moveTo(x - 6, y - 41 * s); g.lineTo(x + 6, y - 41 * s); g.lineTo(x, y - 32 * s); g.fill();
@@ -1012,6 +1195,15 @@ function draw() {
     }
   }
   items.sort((a, b) => a.y - b.y).forEach(i => i.f());
+  // 수비 중에는 '선수 변경'을 누르면 바뀔 선수를 작은 흰 삼각형으로 알려준다.
+  if (S.sel[ME] && !hasAttack(ME) && !S.restart && !S.over) {
+    const next = nextSwitch(ME, ...(S.ctl[ME].dir || [0, 0]));
+    if (next) {
+      const [x, y, s] = proj(next.x, next.y);
+      g.strokeStyle = '#fff'; g.lineWidth = 1.8;
+      g.beginPath(); g.moveTo(x - 5, y - 38 * s); g.lineTo(x + 5, y - 38 * s); g.lineTo(x, y - 31 * s); g.closePath(); g.stroke();
+    }
+  }
   FX.drawWorld();
   if (S.ctl[ME].charging) {
     const [x, y] = proj(S.sel[ME].x, S.sel[ME].y);
@@ -1032,6 +1224,7 @@ function draw() {
     if (me.stamina < 0.995) {                                  // 머리 위 체력 막대
       const top = y - 52 * s;
       g.fillStyle = '#000b'; g.fillRect(x - 17, top, 34, 6);
+      g.fillStyle = '#666c'; g.fillRect(x - 16 + 32 * maxStamina(me), top + 1, 32 * (1 - maxStamina(me)), 4);   // 지쳐서 줄어든 몫
       g.fillStyle = me.tired ? '#ff4a3d' : me.stamina < 0.3 ? '#ffb02e' : '#4de07a';
       g.fillRect(x - 16, top + 1, 32 * me.stamina, 4);
     }
@@ -1053,15 +1246,15 @@ function draw() {
   text(TEAM_NAME[0], 395, 27, 15, '#7fa8ff');
   text(`${S.score[0]} : ${S.score[1]}`, 480, 28, 20);
   text(TEAM_NAME[1], 565, 27, 15, '#ff8a85');
-  const min = Math.min(90, Math.floor(S.time / MATCH_SEC * 90));
-  text(`${min}'`, 662, 27, 16);
+  const minute = Math.floor(S.time / MATCH.set.len * 90);
+  text(`${S.half < 3 ? Math.min(90, minute) : minute}'`, 662, 27, 16, S.half === 3 ? '#ffb02e' : '#fff');
   if (S.msgT > 0) text(S.msg, 480, S.freeze > 0 ? 305 : 112, S.freeze > 0 ? 30 : 22, '#ffe95c');
   if (S.over) {
     g.fillStyle = '#000b'; fullRect();
     const a = S.score[ME], c = S.score[1 - ME];
     text(a > c ? '승리!' : a < c ? '패배' : '무승부', 480, 240, 52, '#ffe95c');
     text(`${S.score[0]} : ${S.score[1]}`, 480, 295, 32);
-    if (S.overT > 1.5) text('아무 행동 버튼이나 누르면 새 경기', 480, 340, 18, '#ccd');
+    if (S.overT > 1.5) text(Net.isGuest() ? '방장이 버튼을 누르면 대기실로 가요' : '아무 행동 버튼이나 누르면 대기실로', 480, 340, 18, '#ccd');
   }
 }
 

@@ -130,7 +130,7 @@ const Input = (() => {
   // 길게 누르기 메뉴, 확대, 화면 끌림을 막는다.
   for (const type of ['contextmenu','gesturestart','dblclick','selectstart'])
     document.addEventListener(type, e => e.preventDefault());
-  document.addEventListener('touchmove', e => e.preventDefault(), {passive:false});
+  document.addEventListener('touchmove', e => { if (!(e.target.closest && e.target.closest('.scroll'))) e.preventDefault(); }, {passive:false});
 
   // 전화, 알림, 화면 전환 뒤에 입력이 남지 않게 모두 지운다.
   function reset() {

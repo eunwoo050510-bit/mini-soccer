@@ -5,7 +5,7 @@
 // net.js가 쓰는 room과 같은 모양(presence, peers)으로 만들어서 게임 코드는 그대로 쓴다.
 const P2P = (() => {
   const LIB = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
-  const PREFIX = 'mini11soccer-v1-';
+  const PREFIX = 'mini11soccer-v2-';
   const CONNECT_MS = 20000, SILENT_MS = 5000, BEAT_MS = 400, MAX_CHARS = 6000;
   // 파일 내용이 하나라도 바뀌면 브라우저가 실행하지 않는다.
   const LIB_HASH = 'sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR';

@@ -1,6 +1,6 @@
 // 인터넷이 되면 최신 파일을 받고, 안 되면 저장해 둔 파일로 실행한다.
-const CACHE = 'mini-soccer-v9';
-const FILES = ['./', 'index.html', 'style.css', 'input.js', 'fx.js', 'p2p.js', 'net.js', 'game.js', 'app.js', 'manifest.webmanifest',
+const CACHE = 'mini-soccer-v10';
+const FILES = ['./', 'index.html', 'style.css', 'input.js', 'fx.js', 'p2p.js', 'net.js', 'team.js', 'game.js', 'locker.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

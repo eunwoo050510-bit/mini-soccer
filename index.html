@@ -32,7 +32,7 @@
 <div id="menu" class="overlay">
   <h1>미니 11 축구</h1>
   <div id="menuMain">
-    <button id="bStart">AI와 경기 시작</button>
+    <button id="bStart">AI와 경기</button>
     <button id="bFriend">친구와 하기</button>
     <button id="bNew" hidden>새 경기</button>
     <button id="bQuit" hidden>친구와 하기 나가기</button>
@@ -51,7 +51,25 @@
     <button id="bBack">뒤로</button>
   </div>
   <p id="installTip" hidden></p>
-  <span id="ver">버전 9</span>
+  <span id="ver">버전 10</span>
+</div>
+
+<div id="locker" hidden>
+  <header>
+    <button id="bLockerBack">‹ 뒤로</button>
+    <strong>라커룸</strong>
+    <span id="lockerInfo"></span>
+    <button id="bGo">경기 시작</button>
+  </header>
+  <div id="boardWrap"><div id="board"><i class="half"></i><i class="ring"></i><i class="box l"></i><i class="box r"></i></div></div>
+  <aside>
+    <nav id="lockerTabs">
+      <button data-tab="form">포메이션</button>
+      <button data-tab="player">선수</button>
+      <button data-tab="set">경기 설정</button>
+    </nav>
+    <div id="lockerBody" class="scroll"></div>
+  </aside>
 </div>
 
 <div id="guide" class="overlay" hidden>
@@ -73,7 +91,9 @@
 <script src="fx.js"></script>
 <script src="p2p.js"></script>
 <script src="net.js"></script>
+<script src="team.js"></script>
 <script src="game.js"></script>
+<script src="locker.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

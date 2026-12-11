@@ -110,20 +110,22 @@
     stopList();
     const online = Net.connected();
     lobby.hidden = true; main.hidden = false;
-    start.textContent = started ? '계속하기' : 'AI와 경기 시작';
+    start.textContent = started ? '계속하기' : 'AI와 경기';
     friend.hidden = online;
     fresh.hidden = !started || Net.isGuest();
+    fresh.textContent = '대기실로';
     quit.hidden = !online;
     menu.hidden = false;
   }
   function pause() {
-    if (!menu.hidden) return;
+    if (!menu.hidden || Locker.isOpen()) return;
     Input.reset();
     // 친구와 하는 중에는 한 사람이 메뉴를 열어도 경기는 계속된다.
     if (Net.connected()) Net.setMenu(true); else setPaused(true);
     showMain();
   }
   function play() {
+    Locker.close();
     FX.unlock();
     goFullscreen();
     Input.reset();
@@ -133,6 +135,24 @@
     Net.setMenu(false);
     setPaused(false);
   }
+
+  /* ---------- 라커룸(대기실) ---------- */
+  function openLocker() {
+    stopList();
+    setPaused(true); Input.reset(); Net.setMenu(false);
+    started = false; menu.hidden = true;
+    const mode = Net.role() || 'ai';
+    Locker.open({
+      mode,
+      onStart:mode === 'ai' ? () => {
+        newMatch({teams:[Team.mine(), Team.randomLineup()], set:Team.settings()});
+        play();
+      } : null,
+      onBack:() => { Locker.close(); if (mode === 'ai') showMain(); else Net.leave(); },
+    });
+  }
+  // 경기가 끝나고 버튼을 누르면 대기실로 돌아간다.
+  onMatchExit = () => { if (Net.role() === 'host' && Net.connected()) Net.backToRoom(); else openLocker(); };
 
   /* ---------- 친구와 하기 ---------- */
   function stopList() { clearInterval(listTimer); listTimer = 0; }
@@ -231,20 +251,31 @@
   quit.addEventListener('click', () => { Net.leave(); });
   Net.onChange((event, reason) => {
     if (event === 'start') play();
-    else if (event === 'partnerLeft') showMainIfOpen();
-    else if (event === 'left') {
+    else if (event === 'room') openLocker();
+    else if (event === 'partnerLeft') {
+      // 대기실에서 친구가 나가면 방 번호 화면으로 돌아가 계속 기다린다.
+      if (Locker.isOpen()) {
+        Locker.close(); menu.hidden = false; main.hidden = true; lobby.hidden = false; hideLobbyParts();
+        status.textContent = reason + (hostCode ? `\n방 번호  ${hostCode}` : '');
+        share.hidden = !hostCode;
+      } else showMainIfOpen();
+    } else if (event === 'left') {
+      Locker.close();
       started = false; setPaused(true); Input.reset(); Net.setMenu(false);
       if (reason) openLobby(reason); else showMain();
     }
   });
   function showMainIfOpen() { if (!menu.hidden && lobby.hidden) showMain(); }
 
-  start.addEventListener('click', () => { if (Net.role() === 'host' && !Net.connected()) Net.leave(); play(); });
+  start.addEventListener('click', () => {
+    if (Net.role() === 'host' && !Net.connected()) Net.leave();
+    if (started) play(); else { FX.unlock(); goFullscreen(); openLocker(); }
+  });
   $('bSound').addEventListener('click', () => { FX.unlock(); $('bSound').textContent = FX.toggleMute() ? '효과음 꺼짐' : '효과음 켜짐'; });
   addEventListener('pointerdown', () => FX.unlock(), {capture:true});
-  fresh.addEventListener('click', () => { newMatch(); play(); });
+  fresh.addEventListener('click', () => { if (Net.connected()) Net.backToRoom(); else openLocker(); });
   $('bPause').addEventListener('click', pause);
-  const interrupt = () => { if (lobby.hidden) pause(); };
+  const interrupt = () => { if (lobby.hidden && started) pause(); };
   document.addEventListener('visibilitychange', () => { if (document.hidden) interrupt(); });
   addEventListener('pagehide', interrupt);
   const portrait = matchMedia('(orientation: portrait)');
